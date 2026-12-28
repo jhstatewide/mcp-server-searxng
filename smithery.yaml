@@ -14,4 +14,8 @@ startCommand:
   commandFunction:
     # A function that produces the CLI command to start the MCP on stdio.
     |-
-    (config) => ({command:'node',args:['dist/src/index.js'],env:{SEARXNG_URL:config.searxngUrl}})
+    (config) => ({
+      command: 'node',
+      args: ['dist/src/index.js'],
+      env: { SEARXNG_INSTANCES:config.searxngUrl }
+    })

@@ -195,7 +195,7 @@ describe('SearXNG MCP Server', () => {
       
       expect(response.results).toHaveLength(1);
       expect(response.metadata.query).toBe('test query');
-      expect(response.metadata.total_results).toBe(1);
+      expect(response.metadata.total_results).toBeUndefined();
       expect(response.metadata.time_taken).toBeUndefined();
     });
 
@@ -298,13 +298,14 @@ describe('SearXNG MCP Server', () => {
         });
 
       const result = await searchWithFallback({
-        query: 'test'
+        query: 'test',
+        max_results: 1
       });
 
       expect(result.results).toBeDefined();
       expect(result.results.length).toBe(1);
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings[0].code).toBe('upstream_failure');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings?.[0]?.code).toBe('upstream_failure');
       expect(instance1Scope.isDone()).toBe(true);
       expect(instance2Scope.isDone()).toBe(true);
     });
@@ -347,7 +348,7 @@ describe('SearXNG MCP Server', () => {
           }]
         });
 
-      const result = await searchWithFallback({ query: 'retry test' });
+      const result = await searchWithFallback({ query: 'retry test', max_results: 1 });
 
       expect(result.results).toHaveLength(1);
       expect(result.results[0].title).toBe('Recovered Result');
@@ -397,7 +398,7 @@ describe('SearXNG MCP Server', () => {
         .times(4)
         .reply(500, { error: 'always failing' });
 
-      const result = await searchWithFallback({ query: 'parallel retry test' });
+      const result = await searchWithFallback({ query: 'parallel retry test', max_results: 1 });
 
       expect(result.results).toHaveLength(1);
       expect(result.results[0].title).toBe('Instance 1 Result');
@@ -422,7 +423,7 @@ describe('SearXNG MCP Server', () => {
           }]
         });
 
-      const result = await searchWithFallback({ query: 'retry 408 test' });
+      const result = await searchWithFallback({ query: 'retry 408 test', max_results: 1 });
 
       expect(result.results).toHaveLength(1);
       expect(result.results[0].title).toBe('Recovered from 408');
@@ -458,7 +459,7 @@ describe('SearXNG MCP Server', () => {
 
         const startTime = Date.now();
         // Configuration is read per call, so no module isolation is needed here.
-        const result = await searchWithFallback({ query: 'retry-after test' });
+        const result = await searchWithFallback({ query: 'retry-after test', max_results: 1 });
         const elapsedMs = Date.now() - startTime;
 
         expect(result.results).toHaveLength(1);
@@ -566,9 +567,9 @@ describe('SearXNG MCP Server', () => {
 
       const result = await searchWithFallback({ query: 'soft empty challenge test' });
       expect(result.results).toEqual([]);
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings).toHaveLength(1);
-      expect(result._resilience.warnings[0].code).toBe('engine_challenge');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings).toHaveLength(1);
+      expect(result._resilience?.warnings?.[0]?.code).toBe('engine_challenge');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
 
@@ -582,9 +583,9 @@ describe('SearXNG MCP Server', () => {
 
       const result = await searchWithFallback({ query: 'soft empty degraded test' });
       expect(result.results).toEqual([]);
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings).toHaveLength(1);
-      expect(result._resilience.warnings[0].code).toBe('engine_degraded');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings).toHaveLength(1);
+      expect(result._resilience?.warnings?.[0]?.code).toBe('engine_degraded');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
 
@@ -602,12 +603,12 @@ describe('SearXNG MCP Server', () => {
           unresponsive_engines: [['brave', 'CAPTCHA'], ['bing', 'CAPTCHA']]
         });
 
-      const result = await searchWithFallback({ query: 'partial challenge test' });
+      const result = await searchWithFallback({ query: 'partial challenge test', max_results: 2 });
       expect(result.results).toHaveLength(2);
       expect(result.results[0].title).toBe('Google Result');
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings).toHaveLength(1);
-      expect(result._resilience.warnings[0].code).toBe('engine_challenge');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings).toHaveLength(1);
+      expect(result._resilience?.warnings?.[0]?.code).toBe('engine_challenge');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
 
@@ -624,11 +625,11 @@ describe('SearXNG MCP Server', () => {
           unresponsive_engines: [['brave', 'timeout'], ['duckduckgo', 'timeout']]
         });
 
-      const result = await searchWithFallback({ query: 'partial degraded test' });
+      const result = await searchWithFallback({ query: 'partial degraded test', max_results: 1 });
       expect(result.results).toHaveLength(1);
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings).toHaveLength(1);
-      expect(result._resilience.warnings[0].code).toBe('engine_degraded');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings).toHaveLength(1);
+      expect(result._resilience?.warnings?.[0]?.code).toBe('engine_degraded');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
 
@@ -646,7 +647,7 @@ describe('SearXNG MCP Server', () => {
           results: [{ title: 'Recovered after challenge', url: 'https://test.com/challenge-recovered' }]
         });
 
-      const result = await searchWithFallback({ query: 'challenge recovery test' });
+      const result = await searchWithFallback({ query: 'challenge recovery test', max_results: 1 });
       expect(result.results[0].title).toBe('Recovered after challenge');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
@@ -663,7 +664,7 @@ describe('SearXNG MCP Server', () => {
           results: [{ title: 'Recovered after malformed response', url: 'https://test.com/malformed-recovered' }]
         });
 
-      const result = await searchWithFallback({ query: 'malformed recovery test' });
+      const result = await searchWithFallback({ query: 'malformed recovery test', max_results: 1 });
       expect(result.results[0].title).toBe('Recovered after malformed response');
       expect(nock.pendingMocks()).toHaveLength(0);
     });
@@ -681,9 +682,9 @@ describe('SearXNG MCP Server', () => {
 
       const result = await searchWithFallback({ query: 'challenge test' });
       expect(result.results).toEqual([]);
-      expect(result._resilience.status).toBe('degraded');
-      expect(result._resilience.warnings).toHaveLength(1);
-      expect(result._resilience.warnings[0].code).toBe('engine_challenge');
+      expect(result._resilience?.status).toBe('degraded');
+      expect(result._resilience?.warnings).toHaveLength(1);
+      expect(result._resilience?.warnings?.[0]?.code).toBe('engine_challenge');
     });
 
     it('should keep cached results separate for different offsets', async () => {
@@ -724,8 +725,8 @@ describe('SearXNG MCP Server', () => {
           results: [{ title: 'Cached Result', url: 'https://test.com/cached' }]
         });
 
-      const first = await searchWithFallback({ query: 'cache test' });
-      const second = await searchWithFallback({ query: 'cache test' });
+      const first = await searchWithFallback({ query: 'cache test', max_results: 1 });
+      const second = await searchWithFallback({ query: 'cache test', max_results: 1 });
 
       expect(first.results[0].title).toBe('Cached Result');
       expect(second.results[0].title).toBe('Cached Result');
@@ -756,16 +757,16 @@ describe('SearXNG MCP Server', () => {
           results: [{ title: 'Stale Result', url: 'https://test.com/stale' }]
         });
 
-      await searchWithFallback({ query: 'stale test' });
+      await searchWithFallback({ query: 'stale test', max_results: 1 });
       resetResilienceState({ preserveCache: true, expireFreshCache: true });
 
       nock('https://instance-stale')
         .post('/search')
         .reply(500, { error: 'still unavailable' });
 
-      const result = await searchWithFallback({ query: 'stale test' });
+      const result = await searchWithFallback({ query: 'stale test', max_results: 1 });
       expect(result.results[0].title).toBe('Stale Result');
-      expect(result._resilience.stale).toBe(true);
+      expect(result._resilience?.stale).toBe(true);
     });
   });
 }); 

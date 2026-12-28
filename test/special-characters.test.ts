@@ -20,7 +20,7 @@ describe('Search Handler Special Characters', () => {
         }]
       });
 
-    const params = { query: 'test! search', max_results: 10 };
+    const params = { query: 'test! search', max_results: 1 };
     const result = await handler.search(params);
     
     expect(result.results).toHaveLength(1);
@@ -40,7 +40,7 @@ describe('Search Handler Special Characters', () => {
         }]
       });
 
-    const params = { query: 'test "quoted" search', max_results: 10 };
+    const params = { query: 'test "quoted" search', max_results: 1 };
     const result = await handler.search(params);
     
     expect(result.results).toHaveLength(1);
@@ -60,7 +60,7 @@ describe('Search Handler Special Characters', () => {
         }]
       });
 
-    const params = { query: 'test "quoted" !important search', max_results: 10 };
+    const params = { query: 'test "quoted" !important search', max_results: 1 };
     const result = await handler.search(params);
     
     expect(result.results).toHaveLength(1);

@@ -82,7 +82,8 @@ export interface SearchWarning {
 }
 
 export interface SearchMetadata {
-  total_results: number;
+  /** Omitted when SearXNG does not provide a total result count. */
+  total_results?: number;
   time_taken?: number;
   query: string;
   status?: 'completed' | 'degraded';

@@ -79,7 +79,7 @@ const SEARCH_OUTPUT_SCHEMA: NonNullable<Tool['outputSchema']> = {
         time_taken: { type: 'number' },
         warnings: { type: 'array' }
       },
-      required: ['total_results', 'query']
+      required: ['query']
     }
   },
   required: ['results', 'metadata']

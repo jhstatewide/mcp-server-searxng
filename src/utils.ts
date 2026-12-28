@@ -126,7 +126,7 @@ export function formatStructuredSearchResult(result: SearchResult, contentLength
   return structuredResult;
 }
 
-export function buildStructuredResponse(data: SearxngResponse, query: string, params: WebSearchParams, startTime?: number): StructuredSearchResponse {
+export function buildStructuredResponse(data: SearxngResponse, query: string, params: Partial<WebSearchParams>, startTime?: number): StructuredSearchResponse {
   const endTime = startTime ? Date.now() : undefined;
   const timeTaken = startTime && endTime ? (endTime - startTime) / 1000 : undefined;
 
@@ -143,10 +143,15 @@ export function buildStructuredResponse(data: SearxngResponse, query: string, pa
   structuredResults = structuredResults.slice(offset, offset + maxResults);
   
   const metadata: SearchMetadata = {
-    total_results: data.number_of_results ?? rawResults.length,
     query: query,
     status: data._resilience?.status || 'completed'
   };
+
+  // SearXNG does not always provide a total. Do not invent one from the
+  // number of results fetched for a particular offset.
+  if (data.number_of_results !== undefined) {
+    metadata.total_results = data.number_of_results;
+  }
 
   if (timeTaken !== undefined) {
     metadata.time_taken = timeTaken;
@@ -166,6 +171,10 @@ export function buildStructuredResponse(data: SearxngResponse, query: string, pa
     results: structuredResults,
     metadata: metadata,
   };
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value);
 }
 
 export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string } {
@@ -188,9 +197,9 @@ export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string
   // Add more specific validations for optional parameters
   const typedArgs = args as Record<string, unknown>;
   
-  if (typedArgs.page !== undefined && 
-      (typeof typedArgs.page !== 'number' || isNaN(Number(typedArgs.page)))) {
-    return { valid: false, error: 'Parameter \'page\' must be a valid number' };
+  if (typedArgs.page !== undefined &&
+      (!isInteger(typedArgs.page) || typedArgs.page < 1)) {
+    return { valid: false, error: 'Parameter \'page\' must be a positive integer' };
   }
   
   if (typedArgs.language !== undefined && typeof typedArgs.language !== 'string') {
@@ -251,8 +260,8 @@ export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string
   }
 
   if (typedArgs.max_results !== undefined) {
-    if (typeof typedArgs.max_results !== 'number' || 
-        typedArgs.max_results < 1 || 
+    if (!isInteger(typedArgs.max_results) ||
+        typedArgs.max_results < 1 ||
         typedArgs.max_results > 100) {
       return { 
         valid: false, 
@@ -262,7 +271,7 @@ export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string
   }
   
   if (typedArgs.offset !== undefined) {
-    if (typeof typedArgs.offset !== 'number' || typedArgs.offset < 0) {
+    if (!isInteger(typedArgs.offset) || typedArgs.offset < 0) {
       return { 
         valid: false, 
         error: 'Parameter \'offset\' must be a number >= 0' 
@@ -271,8 +280,8 @@ export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string
   }
   
   if (typedArgs.content_length !== undefined) {
-    if (typeof typedArgs.content_length !== 'number' || 
-        typedArgs.content_length < 0 || 
+    if (!isInteger(typedArgs.content_length) ||
+        typedArgs.content_length < 0 ||
         typedArgs.content_length > 1000) {
       return { 
         valid: false, 

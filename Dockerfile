@@ -8,12 +8,12 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN --mount=type=cache,target=/root/.npm npm install
-
-# Copy the source code
+# Copy the source code before install: the prepare script runs a build.
 COPY src ./src
 COPY tsconfig.json ./
+
+# Install dependencies
+RUN --mount=type=cache,target=/root/.npm npm install
 
 # Build the TypeScript code
 RUN npm run build

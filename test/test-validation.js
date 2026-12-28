@@ -1,5 +1,5 @@
 // Direct test for isWebSearchArgs function
-import { isWebSearchArgs } from '../src/index.js';
+import { isWebSearchArgs } from '../dist/src/utils.js';
 
 const testCases = [
   // Valid case

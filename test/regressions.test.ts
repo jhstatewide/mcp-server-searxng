@@ -165,8 +165,8 @@ describe('regressions', () => {
       const data = await searchWithFallback(params);
 
       expect(data.results).toEqual([]);
-      expect(data._resilience.status).toBe('degraded');
-      expect(data._resilience.warnings[0].code).toBe('upstream_failure');
+      expect(data._resilience?.status).toBe('degraded');
+      expect(data._resilience?.warnings?.[0]?.code).toBe('upstream_failure');
 
       // The whole point: this must not throw.
       expect(() => buildStructuredResponse(data, 'malformed', params)).not.toThrow();
@@ -231,16 +231,16 @@ describe('regressions', () => {
           return { results: [{ title: `call ${calls}`, url: 'https://x.com/r' }] };
         });
 
-      const first = await searchWithFallback({ query: 'fresh test' });
+      const first = await searchWithFallback({ query: 'fresh test', max_results: 1 });
       expect(first.results[0].title).toBe('call 1');
       expect(calls).toBe(1);
 
       // Second identical call is served from cache.
-      await searchWithFallback({ query: 'fresh test' });
+      await searchWithFallback({ query: 'fresh test', max_results: 1 });
       expect(calls).toBe(1);
 
       // fresh=true must reach the instance again.
-      const fresh = await searchWithFallback({ query: 'fresh test', fresh: true });
+      const fresh = await searchWithFallback({ query: 'fresh test', max_results: 1, fresh: true });
       expect(calls).toBe(2);
       expect(fresh.results[0].title).toBe('call 2');
     });
@@ -299,7 +299,7 @@ describe('regressions', () => {
         ]
       });
 
-      const data = await searchWithFallback({ query: 'dedup test' });
+      const data = await searchWithFallback({ query: 'dedup test', max_results: 2 });
       const shared = data.results.filter((r) => r.url.replace(/\/$/, '') === 'https://example.com/shared');
 
       expect(shared).toHaveLength(1);
@@ -318,7 +318,7 @@ describe('regressions', () => {
         results: [{ title: 'Tracked', url: 'https://example.com/x?utm_source=foo#top', score: 2 }]
       });
 
-      const data = await searchWithFallback({ query: 'dedup tracking' });
+      const data = await searchWithFallback({ query: 'dedup tracking', max_results: 1 });
       expect(data.results).toHaveLength(1);
     });
   });
@@ -381,7 +381,7 @@ describe('regressions', () => {
         .post('/search', (body: unknown) => (body as Record<string, string>).engines === 'bing,wikipedia')
         .reply(200, { results: [{ title: 'x', url: 'https://x.com' }] });
 
-      const data = await searchWithFallback({ query: 'q', engines: ['bing', 'wikipedia'] });
+      const data = await searchWithFallback({ query: 'q', engines: ['bing', 'wikipedia'], max_results: 1 });
       expect(data.results).toHaveLength(1);
     });
 
@@ -392,7 +392,7 @@ describe('regressions', () => {
         .post('/search', (body: unknown) => !('engines' in (body as Record<string, string>)))
         .reply(200, { results: [{ title: 'x', url: 'https://x.com' }] });
 
-      const data = await searchWithFallback({ query: 'q' });
+      const data = await searchWithFallback({ query: 'q', max_results: 1 });
       expect(data.results).toHaveLength(1);
     });
   });
@@ -467,7 +467,7 @@ describe('regressions', () => {
     it('declares an output schema so results can be returned as structured data', () => {
       for (const tool of [WEB_SEARCH_TOOL, SEARXNG_STATUS_TOOL, SEARXNG_AUTOCOMPLETE_TOOL]) {
         expect(tool.outputSchema).toBeDefined();
-        expect(tool.outputSchema?.type).toBe('object');
+        expect(tool.outputSchema).toMatchObject({ type: 'object' });
       }
     });
   });

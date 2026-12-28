@@ -402,10 +402,10 @@ function buildSearchParams(params: WebSearchParams): {
     searchParams.engines = params.engines.join(',');
   }
 
-  // Only fetch beyond the first page when an offset actually requires it. With
-  // offset=0 the first page is the whole answer, which keeps the common case at
-  // one request and preserves the previous single-page behaviour.
-  const needed = offset > 0 ? offset + maxResults : 0;
+  // Fetch enough results to cover both the requested offset and page size.
+  // SearXNG's page size is independent of max_results, so even offset=0 may
+  // require additional pages when the first page is short.
+  const needed = offset + maxResults;
 
   return { baseParams: searchParams, needed, startPage };
 }
@@ -434,7 +434,10 @@ async function fetchEnoughPages(
     const pageResults = Array.isArray(data.results) ? data.results : [];
     accumulated = accumulated.concat(pageResults);
 
-    if (accumulated.length >= needed || pageResults.length === 0) {
+    const upstreamTotal = data.number_of_results;
+    const reachedUpstreamTotal = typeof upstreamTotal === 'number' &&
+      accumulated.length >= upstreamTotal;
+    if (reachedUpstreamTotal || accumulated.length >= needed || pageResults.length === 0) {
       break;
     }
   }
@@ -609,10 +612,12 @@ export class ParallelSearchHandler extends SearchHandler {
     const fulfilled = settled
       .filter((result): result is PromiseFulfilledResult<InstanceResult> => result.status === 'fulfilled')
       .map((result) => {
-        // A degraded response still means the instance answered, but it must not
-        // clear a circuit that a previous hard failure opened.
+        // A degraded response must not clear a circuit, and persistent soft
+        // failures must open it just like exhausted hard failures.
         if (result.value._diagnostic === undefined) {
           recordCircuitSuccess(result.value.instance);
+        } else {
+          recordCircuitFailure(result.value._diagnostic);
         }
         return result.value;
       });
@@ -657,14 +662,18 @@ export class ParallelSearchHandler extends SearchHandler {
 
     // Aggregate results from all successful instances
     const allResults = dedupeResults(fulfilled.flatMap(({ data }) => (Array.isArray(data.results) ? data.results : [])));
-    // Preserve SearXNG's own total instead of reporting the size of the fetched page.
-    const upstreamTotal = fulfilled.reduce((max, { data }) => {
+    // Preserve SearXNG's own total, including zero. If it is absent, leave the
+    // total unknown rather than reporting the number of fetched results.
+    const upstreamTotal = fulfilled.reduce<number | undefined>((max, { data }) => {
       const total = data.number_of_results;
-      return typeof total === 'number' && total > max ? total : max;
-    }, 0);
+      if (typeof total !== 'number') {
+        return max;
+      }
+      return max === undefined ? total : Math.max(max, total);
+    }, undefined);
     const result = {
       results: allResults,
-      number_of_results: upstreamTotal || allResults.length,
+      ...(upstreamTotal !== undefined ? { number_of_results: upstreamTotal } : {}),
       ...(diagnostics.length > 0
         ? {
           _resilience: {

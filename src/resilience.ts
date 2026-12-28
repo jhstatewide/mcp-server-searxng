@@ -48,7 +48,8 @@ export function resilienceCacheKey(params: WebSearchParams): string {
     language: params.language || 'all',
     time_range: params.time_range || 'all_time',
     safesearch: params.safesearch ?? 0,
-    categories: params.categories || []
+    categories: params.categories || [],
+    engines: params.engines || []
   });
 }
 
