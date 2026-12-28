@@ -2,6 +2,7 @@ import fetch from 'node-fetch';
 import type { RequestInit } from 'node-fetch';
 import { Agent as HttpsAgent } from 'node:https';
 import { Agent as HttpAgent } from 'node:http';
+import { isNonEmptyString, isString } from './decode.js';
 
 // Deliberately self-contained: importing ./config.js here would give that module a
 // second runtime path (search-handler.ts already imports it), which trips Jest's ESM
@@ -90,17 +91,17 @@ interface RawConfig {
 
 function extractCategories(raw: RawConfig): string[] {
   return (raw.categories ?? [])
-    .map((entry) => (typeof entry === 'string' ? entry : entry?.name))
-    .filter((name): name is string => typeof name === 'string' && name.trim().length > 0);
+    .map((entry) => (isString(entry) ? entry : entry?.name))
+    .filter((name) => isNonEmptyString(name));
 }
 
 function extractEngines(raw: RawConfig): SearxngEngineInfo[] {
   return Object.values(raw.engines ?? {})
     .map((engine) => ({
-      name: typeof engine?.name === 'string' ? engine.name : '',
+      name: isString(engine?.name) ? engine.name : '',
       categories: Array.isArray(engine?.categories) ? engine.categories : [],
       enabled: engine?.enabled === true,
-      shortcut: typeof engine?.shortcut === 'string' ? engine.shortcut : undefined
+      shortcut: isString(engine?.shortcut) ? engine.shortcut : undefined
     }))
     .filter((engine) => engine.name.length > 0);
 }
@@ -364,9 +365,7 @@ export async function fetchSuggestions(
       return [];
     }
 
-    return (payload[1] as unknown[]).filter(
-      (item): item is string => typeof item === 'string' && item.trim().length > 0
-    );
+    return (payload[1] as unknown[]).filter((item) => isNonEmptyString(item));
   } catch {
     return [];
   } finally {

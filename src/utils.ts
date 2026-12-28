@@ -1,5 +1,6 @@
 import type { SearchResult, StructuredSearchResult, SearchMetadata, StructuredSearchResponse, SearchWarning, SearxngResponse, WebSearchParams } from './types.js';
 import { getKnownCategories } from './instance-config.js';
+import { isInteger } from './decode.js';
 
 export function formatSearchResult(result: SearchResult) {
   const parts = [
@@ -173,10 +174,6 @@ export function buildStructuredResponse(data: SearxngResponse, query: string, pa
   };
 }
 
-function isInteger(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value);
-}
-
 export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string } {
   if (typeof args !== 'object' || args === null) {
     return { valid: false, error: 'Arguments must be an object' };
@@ -195,7 +192,7 @@ export function isWebSearchArgs(args: unknown): { valid: boolean; error?: string
   }
 
   // Add more specific validations for optional parameters
-  const typedArgs = args as Record<string, unknown>;
+  const typedArgs = args as { [key: string]: unknown };
   
   if (typedArgs.page !== undefined &&
       (!isInteger(typedArgs.page) || typedArgs.page < 1)) {

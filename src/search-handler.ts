@@ -29,22 +29,8 @@ import type {
   SearchWarning,
   WebSearchParams
 } from './types.js';
-
-// Add debug logging function that can be enabled via environment variable
-const DEBUG = process.env.MCP_SEARXNG_DEBUG === 'true';
-function logDebug(message: string, data?: unknown) {
-  if (DEBUG) {
-    console.error(`Debug: ${message}`, data ? `\n${JSON.stringify(data, null, 2)}` : '');
-  }
-}
-
-// Add console error wrapper
-function logError(message: string, error?: unknown) {
-  // Suppress error logging during tests to keep console output clean
-  if (process.env.NODE_ENV !== 'test') {
-    console.error(`Error: ${message}`, error ? `\n${error}` : '');
-  }
-}
+import { isNonEmptyString, isNumber } from './decode.js';
+import { logDebug, logError } from './logger.js';
 
 function delay(ms: number): Promise<void> {
   if (ms <= 0) {
@@ -104,6 +90,30 @@ export class AggregateSearchError extends Error {
     this.name = 'AggregateSearchError';
   }
 }
+
+/**
+ * Normalises whatever a failed instance threw into a diagnostic, so both search
+ * strategies report failures identically instead of repeating the same
+ * `instanceof`/ternary expression.
+ */
+function diagnosticFromError(error: unknown, instance: string): SearchFailureDiagnostic {
+  if (error instanceof SearchAttemptError) {
+    return error.diagnostic;
+  }
+
+  return {
+    code: 'network_error',
+    message: error instanceof Error ? error.message : String(error),
+    retryable: true,
+    instance,
+    attempts: 0
+  };
+}
+
+/** A fulfilled instance call that carried a degraded-result diagnostic. */
+type FulfilledWithDiagnostic = PromiseFulfilledResult<
+  InstanceResult & { _diagnostic: SearchFailureDiagnostic }
+>;
 
 export function truncateDetails(value: string, maxLength = 200): string {
   const normalized = value.replace(/\s+/g, ' ').trim();
@@ -276,7 +286,9 @@ async function executeSearchWithRetry(instance: string, searchParams: Record<str
           // Discard the unusable payload. Returning it made downstream code call
           // .map() on a non-array and surface a raw TypeError to the caller.
           data = undefined;
-        } else if (data !== undefined && data.results.length === 0) {
+        }
+
+        if (data !== undefined && data.results.length === 0) {
           const unresponsiveEngines = data.unresponsive_engines;
           if (!hasUnresponsiveEngines(unresponsiveEngines)) {
             // An empty result set with no provider diagnostics is a valid no-match search.
@@ -297,7 +309,9 @@ async function executeSearchWithRetry(instance: string, searchParams: Record<str
           // Return immediately — CAPTCHA/unresponsive-engine empty results are persistent;
           // retrying won't help and just wastes time. Surface the warning to the caller.
           return { ...data, _search_failure_diagnostic: lastDiagnostic };
-        } else if (data !== undefined) {
+        }
+
+        if (data !== undefined) {
           // Even when results exist, some engines may have been challenged or unresponsive.
           // Surface that so the caller knows coverage may be incomplete.
           const unresponsiveEngines = data.unresponsive_engines;
@@ -374,8 +388,10 @@ const MAX_PAGES_PER_SEARCH = 10;
  * a page from offset produced wrong pages. Instead we fetch enough pages to cover
  * offset+max_results and let buildStructuredResponse slice the concatenated list.
  */
+type SearchRequestParams = Record<string, string>;
+
 function buildSearchParams(params: WebSearchParams): {
-  baseParams: Record<string, string>;
+  baseParams: SearchRequestParams;
   needed: number;
   startPage: number;
 } {
@@ -383,7 +399,7 @@ function buildSearchParams(params: WebSearchParams): {
   const maxResults = params.max_results ?? 10;
   const startPage = params.page || 1;
 
-  const searchParams: Record<string, string> = {
+  const searchParams: SearchRequestParams = {
     q: params.query,
     pageno: String(startPage),
     language: params.language || 'all',
@@ -435,7 +451,7 @@ async function fetchEnoughPages(
     accumulated = accumulated.concat(pageResults);
 
     const upstreamTotal = data.number_of_results;
-    const reachedUpstreamTotal = typeof upstreamTotal === 'number' &&
+    const reachedUpstreamTotal = isNumber(upstreamTotal) &&
       accumulated.length >= upstreamTotal;
     if (reachedUpstreamTotal || accumulated.length >= needed || pageResults.length === 0) {
       break;
@@ -479,13 +495,13 @@ export function normalizeResultUrl(rawUrl: string): string {
 function collectEngines(result: SearchResult): string[] {
   const names = new Set<string>();
 
-  if (typeof result.engine === 'string' && result.engine.length > 0) {
+  if (isNonEmptyString(result.engine)) {
     names.add(result.engine);
   }
 
   if (Array.isArray(result.engines)) {
     for (const name of result.engines) {
-      if (typeof name === 'string' && name.length > 0) {
+      if (isNonEmptyString(name)) {
         names.add(name);
       }
     }
@@ -503,7 +519,7 @@ export function dedupeResults(results: SearchResult[]): SearchResult[] {
   const byUrl = new Map<string, SearchResult>();
 
   for (const result of results) {
-    if (!result || typeof result.url !== 'string' || result.url.length === 0) {
+    if (!result || !isNonEmptyString(result.url)) {
       continue;
     }
 
@@ -549,15 +565,7 @@ export class SearchHandler {
         }
         return deduped;
       } catch (error) {
-        const diagnostic = error instanceof SearchAttemptError
-          ? error.diagnostic
-          : {
-            code: 'network_error' as const,
-            message: error instanceof Error ? error.message : String(error),
-            retryable: true,
-            instance,
-            attempts: 0
-          };
+        const diagnostic = diagnosticFromError(error, instance);
         logError(diagnostic.message, error);
         errors.push(diagnostic);
       }
@@ -599,7 +607,7 @@ export class ParallelSearchHandler extends SearchHandler {
       try {
         const data = await fetchEnoughPages(instance, baseParams, needed, startPage);
         // Propagate embedded diagnostic from soft failures
-        if (data && data._search_failure_diagnostic) {
+        if (data?._search_failure_diagnostic) {
           return { instance, data, _diagnostic: data._search_failure_diagnostic };
         }
         return { instance, data };
@@ -623,22 +631,13 @@ export class ParallelSearchHandler extends SearchHandler {
       });
     const diagnostics = [
       ...settled
-        .filter((result): result is PromiseFulfilledResult<InstanceResult> => result.status === 'fulfilled' && result.value._diagnostic !== undefined)
-        .map((result) => result.value._diagnostic!),
+        .filter((result): result is FulfilledWithDiagnostic => result.status === 'fulfilled' && result.value._diagnostic !== undefined)
+        .map((result) => result.value._diagnostic),
       ...settled
         .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
         .map((result) => {
           const reason = result.reason as { instance?: string; error?: unknown };
-          const error = reason.error ?? result.reason;
-          const diagnostic = error instanceof SearchAttemptError
-            ? error.diagnostic
-            : {
-              code: 'network_error' as const,
-              message: error instanceof Error ? error.message : String(error),
-              retryable: true,
-              instance: reason.instance || 'unknown',
-              attempts: 0
-            };
+          const diagnostic = diagnosticFromError(reason.error ?? result.reason, reason.instance || 'unknown');
           recordCircuitFailure(diagnostic);
           return diagnostic;
         })
@@ -666,23 +665,21 @@ export class ParallelSearchHandler extends SearchHandler {
     // total unknown rather than reporting the number of fetched results.
     const upstreamTotal = fulfilled.reduce<number | undefined>((max, { data }) => {
       const total = data.number_of_results;
-      if (typeof total !== 'number') {
+      if (!isNumber(total)) {
         return max;
       }
       return max === undefined ? total : Math.max(max, total);
     }, undefined);
-    const result = {
-      results: allResults,
-      ...(upstreamTotal !== undefined ? { number_of_results: upstreamTotal } : {}),
-      ...(diagnostics.length > 0
-        ? {
-          _resilience: {
-            status: 'degraded' as const,
-            warnings: diagnostics.map(toSearchWarning)
-          }
-        }
-        : {})
-    };
+    const result: SearxngResponse = { results: allResults };
+    if (upstreamTotal !== undefined) {
+      result.number_of_results = upstreamTotal;
+    }
+    if (diagnostics.length > 0) {
+      result._resilience = {
+        status: 'degraded',
+        warnings: diagnostics.map(toSearchWarning)
+      };
+    }
     cacheResult(cacheKey, result);
     return result;
   }

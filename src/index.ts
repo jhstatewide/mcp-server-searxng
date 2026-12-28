@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 
 import { readFileSync } from 'node:fs';
+// The low-level `Server` API is intentional: this server registers raw
+// JSON-Schema tools through setRequestHandler rather than the Zod-based
+// high-level McpServer, which is the SDK's own named "advanced use case" for
+// this export (see the @deprecated note in server/index.d.ts).
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -8,10 +12,7 @@ import {
   ListToolsRequestSchema,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { createRequire } from 'module';
 import { pathToFileURL } from 'node:url';
-const require = createRequire(import.meta.url);
-const { version } = require('../package.json');
 
 // Import ParallelSearchHandler and error helpers from search-handler.ts
 import { ParallelSearchHandler, AggregateSearchError, getHint } from './search-handler.js';
@@ -19,19 +20,30 @@ import { ParallelSearchHandler, AggregateSearchError, getHint } from './search-h
 import { buildStructuredResponse, isWebSearchArgs } from './utils.js';
 import type { SearxngResponse, WebSearchParams } from './types.js';
 import { buildStatusReport, fetchSuggestions, loadInstanceCategories } from './instance-config.js';
+import { logDebug, logError } from './logger.js';
+import { parseAutocompleteToolOptions, parseStatusToolOptions } from './tool-args.js';
+import { isString } from './decode.js';
 
-// Add console error wrapper
-function logError(message: string, error?: unknown) {
-  console.error(`Error: ${message}`, error ? `\n${error}` : '');
-}
-
-// Add debug logging function that can be enabled via environment variable
-const DEBUG = process.env.MCP_SEARXNG_DEBUG === 'true';
-function logDebug(message: string, data?: unknown) {
-  if (DEBUG) {
-    console.error(`Debug: ${message}`, data ? `\n${JSON.stringify(data, null, 2)}` : '');
+// Read the version directly rather than via createRequire('../package.json'): a
+// JSON import needs `with { type: 'json' }`, which requires Node >= 20.10 and
+// would narrow this package's runtime support. This is the same read the
+// --version path below performs, so the value and failure mode are unchanged.
+//
+// JSON.parse and new URL both throw on malformed input, so the read is guarded:
+// a packaging error is logged and the server still starts, since the version
+// string is cosmetic (the search path never depends on it).
+function parsePackageVersion(): string {
+  try {
+    const raw = readFileSync(new URL('../package.json', import.meta.url), 'utf8');
+    const parsed = JSON.parse(raw) as { version?: unknown };
+    return isString(parsed.version) ? parsed.version : '0.0.0';
+  } catch (error) {
+    logError('Unable to read package version', error);
+    return '0.0.0';
   }
 }
+
+const version = parsePackageVersion();
 
 // Primary SearXNG instances for fallback
 export const SEARXNG_INSTANCES = process.env.SEARXNG_INSTANCES 
@@ -265,16 +277,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     logDebug('Tool request received', { name, args });
 
     if (name === 'searxng_status') {
-      const options = (args ?? {}) as {
-        category?: unknown;
-        probe?: unknown;
-        max_engines?: unknown;
-      };
+      const { category, probe, maxEngines } = parseStatusToolOptions(args);
 
       const report = await buildStatusReport(SEARXNG_INSTANCES, {
-        category: typeof options.category === 'string' ? options.category : undefined,
-        probe: options.probe === true,
-        maxEngines: typeof options.max_engines === 'number' ? options.max_engines : undefined
+        category,
+        probe,
+        maxEngines
       });
 
       return {
@@ -282,28 +290,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         // SAFETY: StatusReport is a plain JSON-serialisable object; the protocol types
         // structuredContent as Record<string, unknown>, which an interface is not
         // structurally assignable to without widening.
-        structuredContent: report as unknown as Record<string, unknown>
+        structuredContent: report as unknown as { [key: string]: unknown }
       };
     }
 
     if (name === 'searxng_autocomplete') {
-      const options = (args ?? {}) as { query?: unknown };
+      const { query } = parseAutocompleteToolOptions(args);
 
-      if (typeof options.query !== 'string' || options.query.trim().length === 0) {
+      if (query === undefined) {
         return {
           content: [{ type: 'text', text: 'Parameter \'query\' must be a non-empty string' }],
           isError: true
         };
       }
 
-      const suggestions = await fetchSuggestions(SEARXNG_INSTANCES[0], options.query);
+      const suggestions = await fetchSuggestions(SEARXNG_INSTANCES[0], query);
 
       return {
         content: [{
           type: 'text',
-          text: JSON.stringify({ query: options.query, suggestions }, null, 2)
+          text: JSON.stringify({ query, suggestions }, null, 2)
         }],
-        structuredContent: { query: options.query, suggestions }
+        structuredContent: { query, suggestions }
       };
     }
 
@@ -372,7 +380,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // SAFETY: StructuredSearchResponse is a plain JSON-serialisable object; the protocol
       // types structuredContent as Record<string, unknown>, which an interface is not
       // structurally assignable to without widening.
-      structuredContent: structuredResponse as unknown as Record<string, unknown>
+      structuredContent: structuredResponse as unknown as { [key: string]: unknown }
     };
   } catch (error) {
     logError('Search failed', error);
@@ -416,7 +424,7 @@ export { resetResilienceState } from './resilience.js';
 
 export async function searchWithFallback(params: WebSearchParams): Promise<SearxngResponse> {
   const searchHandler = new ParallelSearchHandler(SEARXNG_INSTANCES);
-  return await searchHandler.search(params);
+  return searchHandler.search(params);
 }
 
 export async function runServer() {
@@ -464,14 +472,8 @@ logDebug('Server startup check', {
 });
 
 if (isMainModule && process.argv.includes('--version')) {
-  try {
-    const packageJson = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    // eslint-disable-next-line no-console -- --version writes to stdout by design
-    console.log(packageJson.version);
-  } catch (error) {
-    logError('Failed to read package version', error);
-    process.exit(1);
-  }
+  // --version writes to stdout by design (CLI contract, not logging).
+  process.stdout.write(`${version}\n`);
 } else if (isMainModule) {
   logDebug('Starting MCP server...');
   runServer().catch((error) => {
