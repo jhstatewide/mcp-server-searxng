@@ -1,17 +1,9 @@
 #!/usr/bin/env node
 
 import { readFileSync } from 'node:fs';
-// The low-level `Server` API is intentional: this server registers raw
-// JSON-Schema tools through setRequestHandler rather than the Zod-based
-// high-level McpServer, which is the SDK's own named "advanced use case" for
-// this export (see the @deprecated note in server/index.d.ts).
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  Tool,
-} from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
 import { pathToFileURL } from 'node:url';
 
 // Import ParallelSearchHandler and error helpers from search-handler.ts
@@ -22,6 +14,15 @@ import type { SearxngResponse, WebSearchParams } from './types.js';
 import { buildStatusReport, fetchSuggestions, loadInstanceCategories } from './instance-config.js';
 import { logDebug, logError } from './logger.js';
 import { parseAutocompleteToolOptions, parseStatusToolOptions } from './tool-args.js';
+import type { ToolArguments } from './tool-args.js';
+import {
+  autocompleteInputSchema,
+  autocompleteOutputSchema,
+  searchOutputSchema,
+  statusInputSchema,
+  statusOutputSchema,
+  webSearchInputSchema
+} from './tool-schemas.js';
 import { isString } from './decode.js';
 
 // Read the version directly rather than via createRequire('../package.json'): a
@@ -254,7 +255,7 @@ export const SEARXNG_AUTOCOMPLETE_TOOL: Tool = {
   outputSchema: AUTOCOMPLETE_OUTPUT_SCHEMA
 };
 
-const server = new Server(
+const server = new McpServer(
   serverConfig,
   {
     capabilities: {
@@ -266,13 +267,8 @@ const server = new Server(
 
 
 // Tool handlers
-server.setRequestHandler(ListToolsRequestSchema, async () => ({
-  tools: [WEB_SEARCH_TOOL, SEARXNG_STATUS_TOOL, SEARXNG_AUTOCOMPLETE_TOOL]
-}));
-
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+async function handleToolCall(name: string, args: ToolArguments): Promise<CallToolResult> {
   try {
-    const { name, arguments: args } = request.params;
     
     logDebug('Tool request received', { name, args });
 
@@ -418,7 +414,25 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       isError: true
     };
   }
-});
+}
+
+server.registerTool(WEB_SEARCH_TOOL.name, {
+  description: WEB_SEARCH_TOOL.description,
+  inputSchema: webSearchInputSchema,
+  outputSchema: searchOutputSchema
+}, async (args) => handleToolCall(WEB_SEARCH_TOOL.name, args));
+
+server.registerTool(SEARXNG_STATUS_TOOL.name, {
+  description: SEARXNG_STATUS_TOOL.description,
+  inputSchema: statusInputSchema,
+  outputSchema: statusOutputSchema
+}, async (args) => handleToolCall(SEARXNG_STATUS_TOOL.name, args));
+
+server.registerTool(SEARXNG_AUTOCOMPLETE_TOOL.name, {
+  description: SEARXNG_AUTOCOMPLETE_TOOL.description,
+  inputSchema: autocompleteInputSchema,
+  outputSchema: autocompleteOutputSchema
+}, async (args) => handleToolCall(SEARXNG_AUTOCOMPLETE_TOOL.name, args));
 
 export { resetResilienceState } from './resilience.js';
 
